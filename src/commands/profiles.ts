@@ -94,18 +94,10 @@ export function registerProfilesCommands(program: Command, apiService: ApiServic
         .command('create')
         .description('Create a new profile (admin only)')
         .requiredOption('--name <name>', 'Profile name')
-        .option('--gender <gender>', 'Gender (male/female)')
-        .option('--age <age>', 'Age', parseInt)
-        .option('--country-id <id>', 'Country ID')
         .action(async (options) => {
             try {
                 const profile = await withLoader('Creating profile...', () =>
-                    apiService.createProfile({
-                        name: options.name,
-                        gender: options.gender,
-                        age: options.age,
-                        country_id: options.countryId,
-                    })
+                    apiService.createProfile({ name: options.name })
                 );
                 console.log(`\n✅ Profile created successfully!`);
                 console.log(formatSingleProfile(profile));
@@ -135,7 +127,7 @@ export function registerProfilesCommands(program: Command, apiService: ApiServic
                     max_age: options.maxAge,
                 };
 
-                const blob = await withLoader('Exporting profiles...', () =>
+                const buffer = await withLoader('Exporting profiles...', () =>
                     apiService.exportProfiles(params)
                 );
 
@@ -143,7 +135,6 @@ export function registerProfilesCommands(program: Command, apiService: ApiServic
                 const filename = `profiles_${timestamp}.csv`;
                 const filepath = path.join(process.cwd(), filename);
 
-                const buffer = Buffer.from(await blob.arrayBuffer());
                 await fs.writeFile(filepath, buffer);
 
                 console.log(`\n✅ Profiles exported to: ${filepath}`);

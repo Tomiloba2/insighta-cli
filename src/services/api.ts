@@ -26,10 +26,16 @@ export class ApiService {
         });
     }
 
+    /**
+     * Returns a valid access token, auto-refreshing if expired.
+     * Throws a clear message if not authenticated at all or if refresh fails.
+     */
     private async getAuthHeaders(): Promise<Record<string, string>> {
-        const token = await this.storage.getValidAccessToken();
+        const token = await this.storage.getValidAccessToken(
+            (refreshToken) => this.refreshTokens(refreshToken)
+        );
         if (!token) {
-            throw new Error('Not authenticated. Please run: insighta login');
+            throw new Error('Session expired or not authenticated. Please run: insighta login');
         }
         return { Authorization: `Bearer ${token}` };
     }
@@ -41,7 +47,12 @@ export class ApiService {
             if (axios.isAxiosError(error)) {
                 const axiosError = error as AxiosError<ApiError>;
                 if (axiosError.response?.status === 401) {
+                    // Token may have just expired between check and request — clear and prompt
+                    await this.storage.clearCredentials();
                     throw new Error('Session expired. Please run: insighta login');
+                }
+                if (axiosError.response?.status === 403) {
+                    throw new Error('Access denied. You do not have permission for this action.');
                 }
                 throw new Error(axiosError.response?.data?.message || axiosError.message);
             }
@@ -50,17 +61,21 @@ export class ApiService {
     }
 
     async refreshTokens(refreshToken: string): Promise<Tokens> {
-        const response = await this.client.post<Tokens>('/auth/refresh', {
-            refresh_token: refreshToken,
-        });
-        return response.data;
+        const response = await this.client.post<{ access_token: string; refresh_token: string; status: string }>(
+            '/auth/refresh',
+            { refresh_token: refreshToken }
+        );
+        return {
+            access_token: response.data.access_token,
+            refresh_token: response.data.refresh_token,
+        };
     }
 
     async getCurrentUser(): Promise<StoredCredentials['user']> {
         const headers = await this.getAuthHeaders();
         return this.handleRequest(async () => {
             const response = await this.client.get('/auth/me', { headers });
-            return response.data;
+            return response.data.data ?? response.data;
         });
     }
 
@@ -86,7 +101,8 @@ export class ApiService {
         const headers = await this.getAuthHeaders();
         return this.handleRequest(async () => {
             const response = await this.client.get(`/profiles/${id}`, { headers });
-            return response.data;
+            // Backend wraps single profile in { status, data: {...} }
+            return response.data.data ?? response.data;
         });
     }
 
@@ -108,29 +124,28 @@ export class ApiService {
         const headers = await this.getAuthHeaders();
         return this.handleRequest(async () => {
             const response = await this.client.post('/profiles', data, { headers });
-            return response.data;
+            return response.data.data ?? response.data;
         });
     }
 
-    async exportProfiles(params: Record<string, string | number | undefined>): Promise<Blob> {
+    async exportProfiles(params: Record<string, string | number | undefined>): Promise<Buffer> {
         const headers = await this.getAuthHeaders();
         return this.handleRequest(async () => {
             const response = await this.client.get('/profiles/export', {
                 headers,
                 params,
-                responseType: 'blob',
+                responseType: 'arraybuffer',
             });
-            return response.data;
+            return Buffer.from(response.data);
         });
     }
 
-    async logout(): Promise<void> {
-        const headers = await this.getAuthHeaders();
+    async logoutOnServer(): Promise<void> {
         try {
+            const headers = await this.getAuthHeaders();
             await this.client.post('/auth/logout', {}, { headers });
         } catch {
-            // Ignore logout errors on client side
+            // Ignore server-side logout errors
         }
-        await this.storage.clearCredentials();
     }
 }

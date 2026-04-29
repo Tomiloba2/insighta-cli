@@ -5,9 +5,10 @@ import crypto from 'crypto';
 import axios from 'axios';
 import { ApiService } from './api.js';
 import { StorageService } from './storage.js';
-import { Tokens, StoredCredentials } from '../types/index.js';
+import { StoredCredentials } from '../types/index.js';
 
 const BACKEND_URL = process.env.INSIGHTA_BACKEND_URL || 'http://localhost:3000';
+const ACCESS_TOKEN_TTL_MS = 3 * 60 * 1000;
 
 export class AuthService {
     private apiService: ApiService;
@@ -27,26 +28,20 @@ export class AuthService {
     }
 
     private generateCodeChallenge(verifier: string): string {
-        return crypto
-            .createHash('sha256')
-            .update(verifier)
-            .digest('base64url');
+        return crypto.createHash('sha256').update(verifier).digest('base64url');
     }
 
     async login(): Promise<void> {
         const state = this.generateState();
         const codeVerifier = this.generateCodeVerifier();
         const codeChallenge = this.generateCodeChallenge(codeVerifier);
-
-        // Store state and verifier temporarily
         const tempData = { state, codeVerifier };
 
-        // Create a temporary HTTP server to catch the callback
         const server = http.createServer();
         const port = 3001;
         const redirectUri = `http://localhost:${port}/callback`;
 
-        // Build GitHub OAuth URL through your backend
+        // Build the GitHub OAuth URL via backend
         const authUrl = new URL(`${BACKEND_URL}/auth/github`);
         authUrl.searchParams.set('state', state);
         authUrl.searchParams.set('code_challenge', codeChallenge);
@@ -54,88 +49,102 @@ export class AuthService {
 
         return new Promise((resolve, reject) => {
             server.listen(port, () => {
-                console.log(`Opening browser for GitHub authentication...`);
+                console.log('\nOpening browser for GitHub authentication...');
                 open(authUrl.toString());
             });
 
             server.on('request', async (req, res) => {
                 const parsedUrl = url.parse(req.url || '', true);
 
-                if (parsedUrl.pathname === '/callback') {
-                    const { code, state: returnedState } = parsedUrl.query;
+                if (parsedUrl.pathname !== '/callback') return;
 
-                    // Validate state
-                    if (returnedState !== tempData.state) {
-                        res.writeHead(400, { 'Content-Type': 'text/html' });
-                        res.end('<h1>Authentication Failed</h1><p>State mismatch</p>');
-                        reject(new Error('State mismatch'));
-                        server.close();
-                        return;
-                    }
+                const { code, state: returnedState, error } = parsedUrl.query;
 
-                    if (!code || typeof code !== 'string') {
-                        res.writeHead(400, { 'Content-Type': 'text/html' });
-                        res.end('<h1>Authentication Failed</h1><p>No code received</p>');
-                        reject(new Error('No code received'));
-                        server.close();
-                        return;
-                    }
+                if (error) {
+                    res.writeHead(400, { 'Content-Type': 'text/html' });
+                    res.end(`<h1>Authentication Failed</h1><p>${error}</p>`);
+                    server.close();
+                    reject(new Error(`GitHub OAuth error: ${error}`));
+                    return;
+                }
 
-                    // Exchange code for tokens via backend
-                    try {
-                        const response = await axios.post<Tokens>(
-                            `${BACKEND_URL}/auth/github/callback`,
-                            {
-                                code,
-                                code_verifier: tempData.codeVerifier,
-                                redirect_uri: redirectUri,
-                            }
-                        );
+                if (returnedState !== tempData.state) {
+                    res.writeHead(400, { 'Content-Type': 'text/html' });
+                    res.end('<h1>Authentication Failed</h1><p>State mismatch.</p>');
+                    server.close();
+                    reject(new Error('State mismatch'));
+                    return;
+                }
 
-                        const { access_token, refresh_token } = response.data;
+                if (!code || typeof code !== 'string') {
+                    res.writeHead(400, { 'Content-Type': 'text/html' });
+                    res.end('<h1>Authentication Failed</h1><p>No authorization code received.</p>');
+                    server.close();
+                    reject(new Error('No code received'));
+                    return;
+                }
 
-                        // Get user info using the access token
-                        const userInfoResponse = await axios.get(`${BACKEND_URL}/api/auth/me`, {
-                            headers: { Authorization: `Bearer ${access_token}` },
-                        });
+                try {
+                    // Exchange code + code_verifier with backend (PKCE flow)
+                    const tokenResponse = await axios.post<{
+                        access_token: string;
+                        refresh_token: string;
+                    }>(`${BACKEND_URL}/auth/github/callback`, {
+                        code,
+                        code_verifier: tempData.codeVerifier,
+                        redirect_uri: redirectUri,
+                    });
 
-                        const credentials: StoredCredentials = {
-                            access_token,
-                            refresh_token,
-                            user: userInfoResponse.data,
-                            expires_at: Date.now() + (3 * 60 * 1000), // 3 minutes from now
-                        };
+                    const { access_token, refresh_token } = tokenResponse.data;
 
-                        await this.storage.saveCredentials(credentials);
+                    // Fetch user info — /auth/me is at the backend root (not under /api)
+                    const userInfoResponse = await axios.get(`${BACKEND_URL}/auth/me`, {
+                        headers: { Authorization: `Bearer ${access_token}` },
+                    });
 
-                        res.writeHead(200, { 'Content-Type': 'text/html' });
-                        res.end('<h1>Authentication Successful!</h1><p>You can close this window and return to the CLI.</p>');
+                    const user = userInfoResponse.data.data ?? userInfoResponse.data;
 
-                        console.log(`\n✅ Logged in as @${credentials.user.username}`);
-                        server.close();
-                        resolve();
-                    } catch (error) {
-                        console.error('Authentication failed:', error);
-                        res.writeHead(500, { 'Content-Type': 'text/html' });
-                        res.end('<h1>Authentication Failed</h1><p>Please try again.</p>');
-                        reject(error);
-                        server.close();
-                    }
+                    const credentials: StoredCredentials = {
+                        access_token,
+                        refresh_token,
+                        user,
+                        expires_at: Date.now() + ACCESS_TOKEN_TTL_MS,
+                    };
+
+                    await this.storage.saveCredentials(credentials);
+
+                    res.writeHead(200, { 'Content-Type': 'text/html' });
+                    res.end(
+                        '<h1>Authentication Successful!</h1>' +
+                        '<p>You can close this window and return to the CLI.</p>'
+                    );
+
+                    console.log(`\n✅ Logged in as @${user.username}`);
+                    server.close();
+                    resolve();
+                } catch (err) {
+                    const message = err instanceof Error ? err.message : 'Unknown error';
+                    res.writeHead(500, { 'Content-Type': 'text/html' });
+                    res.end(`<h1>Authentication Failed</h1><p>${message}</p>`);
+                    server.close();
+                    reject(err);
                 }
             });
 
-            server.on('error', reject);
+            server.on('error', (err) => {
+                reject(new Error(`Failed to start callback server: ${err.message}`));
+            });
 
-            // Timeout after 5 minutes
             setTimeout(() => {
                 server.close();
-                reject(new Error('Authentication timeout'));
+                reject(new Error('Authentication timed out. Please try again.'));
             }, 5 * 60 * 1000);
         });
     }
 
     async logout(): Promise<void> {
-        await this.apiService.logout();
+        await this.apiService.logoutOnServer();
+        await this.storage.clearCredentials();
         console.log('✅ Logged out successfully');
     }
 
@@ -146,8 +155,8 @@ export class AuthService {
             return;
         }
         console.log(`Logged in as: @${creds.user.username}`);
-        console.log(`Role: ${creds.user.role}`);
-        console.log(`Email: ${creds.user.email}`);
-        console.log(`Status: ${creds.user.is_active ? 'Active' : 'Inactive'}`);
+        console.log(`Role:         ${creds.user.role}`);
+        console.log(`Email:        ${creds.user.email}`);
+        console.log(`Status:       ${creds.user.is_active ? 'Active' : 'Inactive'}`);
     }
 }

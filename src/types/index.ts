@@ -56,7 +56,4 @@ export interface ApiError {
 
 export interface CreateProfileInput {
     name: string;
-    gender?: string;
-    age?: number;
-    country_id?: string;
 }

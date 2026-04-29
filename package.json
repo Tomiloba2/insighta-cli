@@ -1,7 +1,7 @@
 {
-  "name": "cli-client",
+  "name": "insighta-cli",
   "version": "1.0.0",
-  "description": "",
+  "description": "Insighta Labs+ CLI Tool",
   "main": "index.js",
   "bin": {
     "insighta": "./dist/index.js"
@@ -13,7 +13,10 @@
     "predev": "rimraf ./dist && npx tsc",
     "dev": "concurrently \"npx tsc --watch\" \"node --watch dist/index.js\""
   },
-  "keywords": [],
+  "keywords": [
+    "Insighta",
+    "CLI"
+  ],
   "author": "",
   "license": "ISC",
   "type": "module",
