@@ -1,0 +1,35 @@
+{
+  "name": "cli-client",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "bin": {
+    "insighta": "./dist/index.js"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "start": "node dist/index.js",
+    "build": "rimraf ./dist && npx tsc",
+    "predev": "rimraf ./dist && npx tsc",
+    "dev": "concurrently \"npx tsc --watch\" \"node --watch dist/index.js\""
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "@types/chalk": "^0.4.31",
+    "@types/node": "^25.6.0",
+    "@types/ora": "^3.1.0",
+    "typescript": "^6.0.3"
+  },
+  "dependencies": {
+    "axios": "^1.15.2",
+    "chalk": "^5.6.2",
+    "commander": "^14.0.3",
+    "dotenv": "^17.4.2",
+    "open": "^11.0.0",
+    "ora": "^9.4.0",
+    "table": "^6.9.0"
+  }
+}
