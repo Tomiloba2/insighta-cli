@@ -26,10 +26,6 @@ export class ApiService {
         });
     }
 
-    /**
-     * Returns a valid access token, auto-refreshing if expired.
-     * Throws a clear message if not authenticated at all or if refresh fails.
-     */
     private async getAuthHeaders(): Promise<Record<string, string>> {
         const token = await this.storage.getValidAccessToken(
             (refreshToken) => this.refreshTokens(refreshToken)
@@ -47,7 +43,6 @@ export class ApiService {
             if (axios.isAxiosError(error)) {
                 const axiosError = error as AxiosError<ApiError>;
                 if (axiosError.response?.status === 401) {
-                    // Token may have just expired between check and request — clear and prompt
                     await this.storage.clearCredentials();
                     throw new Error('Session expired. Please run: insighta login');
                 }
@@ -101,7 +96,6 @@ export class ApiService {
         const headers = await this.getAuthHeaders();
         return this.handleRequest(async () => {
             const response = await this.client.get(`/profiles/${id}`, { headers });
-            // Backend wraps single profile in { status, data: {...} }
             return response.data.data ?? response.data;
         });
     }
